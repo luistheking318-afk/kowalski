@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://ntfy.sh; img-src 'self' data:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#03050a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kowalski">
+<title>Kowalski</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="icons/logo.svg" alt="" class="logo">
+  <b>KOWALSKI</b>
+  <span id="status" class="status" title="Ist dein PC erreichbar?"><i></i><span>prüfe …</span></span>
+</header>
+
+<!-- Einrichtung: nur beim ersten Mal -->
+<section id="setup" class="card hidden">
+  <h1>Willkommen 👋</h1>
+  <p>Öffne diese App über den <b>Link aus deiner Einrichtungs-Mail</b> („Kowalski-Anruf: Einrichtungs-Daten“). Dann ist alles automatisch eingerichtet.</p>
+  <p class="mut small">Oder füge den Link bzw. den geheimen Namen (beginnt mit <code>kowalski-</code>) hier ein:</p>
+  <input id="setup-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…#k=kowalski-… oder kowalski-…">
+  <button id="setup-go" class="primary">Speichern</button>
+</section>
+
+<!-- Hauptansicht -->
+<main id="main" class="hidden">
+  <button id="call" class="callbtn"><span class="ring"></span><span class="lbl">📞 Kowalski anrufen</span></button>
+  <div id="state" class="state mut"></div>
+  <button id="hangup" class="danger hidden">Auflegen</button>
+
+  <div id="typebox" class="typebox hidden">
+    <p class="small mut" id="type-hint">Tippe ins Feld und dann auf das <b>🎤</b> deiner Tastatur. Sprich und tippe dann auf <b>Senden</b>.</p>
+  </div>
+
+  <div id="log" class="log"></div>
+
+  <form id="form" class="composer">
+    <input id="text" type="text" autocomplete="off" enterkeyhint="send" placeholder="Frag Kowalski etwas …" maxlength="1500">
+    <button id="send" class="primary" type="submit">Senden</button>
+  </form>
+
+  <section class="card">
+    <h2>🔔 Kowalski darf mich anrufen</h2>
+    <p class="small mut" id="push-info">Dann klingelt diese App, wenn Kowalski dich anruft (z. B. morgens mit dem Briefing). Geht nur, wenn die App über <b>„Zum Home-Bildschirm“</b> geöffnet ist.</p>
+    <button id="push">Mitteilungen erlauben</button>
+  </section>
+
+  <details class="card">
+    <summary>Einstellungen</summary>
+    <label class="check"><input type="checkbox" id="speak-chat"> Antworten auch beim Tippen vorlesen</label>
+    <div class="row">
+      <button id="ping" class="ghost">PC-Verbindung prüfen</button>
+      <button id="test-voice" class="ghost">Stimme testen</button>
+    </div>
+    <button id="forget" class="ghost danger">App zurücksetzen (geheimen Namen löschen)</button>
+    <p class="small mut">Ehrlich: Gespräche laufen verschlüsselt (HTTPS) über den Gratis-Dienst ntfy.sh. Wer deinen geheimen Namen nicht kennt, kommt nicht ran. Diese App speichert keine Passwörter. Der PC muss laufen.</p>
+  </details>
+</main>
+
+<!-- Eingehender Anruf (nach Antippen der Mitteilung) -->
+<div id="incoming" class="overlay hidden">
+  <div class="incard">
+    <img src="icons/icon-192.png" alt="" class="inlogo">
+    <h1>Kowalski ruft an</h1>
+    <button id="pickup" class="pickup">📞 Abheben</button>
+    <button id="decline" class="ghost">Ablehnen</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

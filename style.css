@@ -1,0 +1,58 @@
+/* Kowalski-Web-App fürs iPhone */
+:root{--bg:#03050a;--card:rgba(13,22,38,.8);--line:rgba(80,170,210,.22);--cy:#2ee6e6;--tx:#e6f1f7;--mut:#8099ad;
+  --ok:#34e3a4;--warn:#f5b83d;--bad:#ff5d72;--r:18px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:radial-gradient(ellipse at 50% -10%,#0d2a48,#03050a 60%) fixed var(--bg);color:var(--tx);
+  font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 20px);max-width:620px;margin:0 auto}
+.hidden{display:none!important}
+.mut{color:var(--mut)} .small{font-size:14px}
+code{background:#0b1a2c;padding:1px 5px;border-radius:5px;font-size:.9em;word-break:break-all}
+header{display:flex;align-items:center;gap:10px;padding:8px 2px 14px;letter-spacing:.12em}
+header .logo{width:30px;height:30px}
+.status{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;letter-spacing:0;color:var(--mut)}
+.status i{width:10px;height:10px;border-radius:50%;background:var(--mut)}
+.status.ok i{background:var(--ok);box-shadow:0 0 10px var(--ok)} .status.ok{color:var(--ok)}
+.status.bad i{background:var(--bad)} .status.bad{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:16px 0}
+.card h1{margin:0 0 8px;font-size:24px;font-weight:500;color:var(--cy)}
+.card h2{margin:0 0 6px;font-size:18px;font-weight:600}
+summary{cursor:pointer;font-weight:600}
+button{font:inherit;color:var(--tx);background:#10223a;border:1px solid var(--line);border-radius:14px;padding:12px 16px;cursor:pointer}
+button:disabled{opacity:.5}
+button.primary{background:linear-gradient(135deg,#14b8c4,#2ee6e6);color:#02131a;border:0;font-weight:600}
+button.ghost{background:transparent}
+button.danger{border-color:rgba(255,93,114,.5);color:var(--bad)}
+input[type=text]{width:100%;font:inherit;color:var(--tx);background:#071222;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+#setup input{margin:6px 0 12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.check{display:flex;gap:10px;align-items:center;margin:10px 0}
+.check input{width:22px;height:22px}
+
+.callbtn{position:relative;display:block;width:100%;padding:28px 16px;border-radius:26px;font-size:24px;font-weight:600;
+  background:linear-gradient(135deg,#0f7f8c,#14b8c4);border:0;color:#fff;overflow:hidden}
+.callbtn.active{background:linear-gradient(135deg,#123a5c,#1d5f8a)}
+.callbtn .ring{position:absolute;inset:0;border-radius:inherit}
+.callbtn.active .ring{animation:pulse 1.6s ease-out infinite}
+@keyframes pulse{0%{box-shadow:inset 0 0 0 0 rgba(46,230,230,.6)}100%{box-shadow:inset 0 0 0 26px rgba(46,230,230,0)}}
+.state{text-align:center;min-height:26px;margin:10px 0;font-size:18px}
+#hangup{display:block;width:100%;margin:0 0 10px}
+.typebox{background:rgba(245,184,61,.08);border:1px solid rgba(245,184,61,.35);border-radius:14px;padding:4px 12px;margin:8px 0}
+
+.log{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.msg{max-width:86%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word}
+.msg.me{align-self:flex-end;background:#14506a;border-bottom-right-radius:4px}
+.msg.k{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg.err{align-self:center;background:rgba(255,93,114,.12);color:var(--bad);font-size:14px}
+.composer{display:flex;gap:8px;position:sticky;bottom:calc(env(safe-area-inset-bottom) + 6px)}
+.composer input{flex:1}
+
+.overlay{position:fixed;inset:0;background:rgba(2,5,10,.94);display:grid;place-items:center;z-index:10}
+.incard{text-align:center;padding:20px}
+.inlogo{width:110px;height:110px;border-radius:28px;animation:pulse2 1.4s ease-in-out infinite}
+@keyframes pulse2{50%{transform:scale(1.06)}}
+.incard h1{font-weight:400;font-size:28px;margin:18px 0 30px}
+.pickup{display:block;width:240px;margin:0 auto 16px;padding:20px;border-radius:40px;font-size:24px;font-weight:600;
+  background:var(--ok);color:#02130c;border:0}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 80px);transform:translateX(-50%);max-width:90%;
+  background:#10223a;border:1px solid var(--line);border-radius:14px;padding:10px 16px;z-index:20;text-align:center}
