@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://ntfy.sh; img-src 'self' data:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://ntfy.sh; media-src 'self' blob:; img-src 'self' data:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#03050a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -36,6 +36,7 @@
 <main id="main" class="hidden">
   <button id="call" class="callbtn"><span class="ring"></span><span class="lbl">📞 Kowalski anrufen</span></button>
   <div id="state" class="state mut"></div>
+  <button id="done" class="primary hidden">✓ Fertig gesprochen</button>
   <button id="hangup" class="danger hidden">Auflegen</button>
 
   <div id="typebox" class="typebox hidden">

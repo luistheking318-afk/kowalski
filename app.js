@@ -172,45 +172,187 @@ async function listen() {
   return listenTyped();
 }
 
+// ---------- Audio OHNE iOS-Sprachfunktion: selbst aufnehmen, Sprachdatei vom PC abspielen ----------
+// (Die eingebaute Spracherkennung/-ausgabe von iOS ist in Home-Bildschirm-Apps oft stumm bzw. taub.)
+let player = null, actx = null, cancelRec = null, finishRec = null;
+function setAudioSession(t) { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch (_) { } }
+function canRecord() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext))
+    && !sessionStorage.getItem("k_no_rec");
+}
+// MUSS direkt im Tipp-Ereignis laufen: iOS gibt Ton und Mikrofon nur nach einem Tipp frei
+function prepareAudio() {
+  unlockSpeech();
+  setAudioSession("playback");
+  if (!player) { player = new Audio(); player.setAttribute("playsinline", ""); player.preload = "auto"; }
+  try {
+    player.src = URL.createObjectURL(encodeWav([new Float32Array(800)], 8000));
+    const p = player.play(); if (p && p.catch) p.catch(() => {});
+  } catch (_) { }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) {
+    if (!actx) { try { actx = new AC(); } catch (_) { actx = null; } }
+    if (actx && actx.state === "suspended") actx.resume().catch(() => {});
+  }
+}
+function encodeWav(chunks, rate, outRate = 16000) {
+  let len = 0; for (const c of chunks) len += c.length;
+  const all = new Float32Array(len); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = rate / outRate, n = Math.max(1, Math.floor(all.length / ratio));
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(all.length - 1, Math.floor((i + 1) * ratio));
+    let s = 0, k = 0; for (let j = a; j <= b; j++) { s += all[j]; k++; }
+    const x = Math.max(-1, Math.min(1, s / k));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([buf]);   // ohne Typ → einfache Anfrage an ntfy (kein CORS-Vorab-Check)
+}
+// Nimmt einen Satz auf: startet bei Sprache, endet nach ~1,3 s Pause (oder Knopf „Fertig“). null = nichts gesagt.
+async function recordUtterance() {
+  setAudioSession("play-and-record");
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  if (actx.state === "suspended") await actx.resume();
+  return new Promise((resolve) => {
+    const src = actx.createMediaStreamSource(stream);
+    const proc = actx.createScriptProcessor(4096, 1, 1);
+    const pre = [], chunks = [], all = [], t0 = performance.now();
+    let started = false, lastVoice = 0, floor = null, sum = 0, cnt = 0, done = false;
+    const finish = (ok) => {
+      if (done) return; done = true; cancelRec = finishRec = null;
+      proc.onaudioprocess = null;
+      try { src.disconnect(); proc.disconnect(); } catch (_) { }
+      stream.getTracks().forEach((t) => t.stop());     // Mikro ganz aus → Ton kommt wieder laut aus dem Lautsprecher
+      setAudioSession("playback");
+      $("done").classList.add("hidden");
+      resolve(ok && chunks.length ? encodeWav(pre.concat(chunks), actx.sampleRate) : null);
+    };
+    cancelRec = () => finish(false);
+    // „Fertig gesprochen“: Hat die App deinen Satzanfang nicht bemerkt (zu leise), wird ALLES Aufgenommene geschickt
+    finishRec = () => { if (!started) { pre.length = 0; chunks.push(...all); started = true; } finish(true); };
+    $("done").classList.remove("hidden");
+    proc.onaudioprocess = (e) => {
+      const d = new Float32Array(e.inputBuffer.getChannelData(0));
+      let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i];
+      const rms = Math.sqrt(s / d.length), now = performance.now();
+      if (!started) { all.push(d); if (all.length > 400) all.shift(); }
+      if (floor === null) { sum += rms; cnt++; pre.push(d); if (now - t0 > 350) floor = sum / cnt; return; }
+      const thr = Math.max(0.01, floor * 2.5);
+      if (rms > thr) { started = true; lastVoice = now; }
+      if (!started) { pre.push(d); while (pre.length > 6) pre.shift(); if (now - t0 > 12000) finish(false); return; }
+      chunks.push(d);
+      if (now - lastVoice > 1300 || now - t0 > 30000) finish(true);
+    };
+    src.connect(proc); proc.connect(actx.destination);   // gibt nichts aus (Ausgabe bleibt still)
+  });
+}
+async function uploadAudio(blob) {
+  const r = await fetch(`${NTFY}/${base}-up?filename=frage.wav`, { method: "POST", body: blob, cache: "no-store" });
+  if (!r.ok) throw new Error("Aufnahme konnte nicht verschickt werden (" + r.status + ")");
+  const j = await r.json();
+  if (!j.attachment || !j.attachment.url) throw new Error("ntfy hat die Aufnahme nicht angenommen");
+  return j.attachment.url;
+}
+async function askVoice(cmd) {
+  const raw = await ask(cmd, 120000);
+  try { const j = JSON.parse(raw); if (j && typeof j.a === "string") return j; } catch (_) { }
+  return { q: "", a: raw, audio: "" };
+}
+async function playAnswer(r) {
+  if (r.audio && player) {
+    try {
+      const b = await (await fetch(r.audio, { cache: "no-store" })).blob();   // als Datei holen: Safari spielt das zuverlässig
+      const url = URL.createObjectURL(b);
+      setAudioSession("playback");
+      player.src = url;
+      await new Promise((res, rej) => { player.onended = res; player.onerror = () => rej(new Error("Abspielen")); player.play().catch(rej); });
+      URL.revokeObjectURL(url);
+      return;
+    } catch (e) { if (!inCall && !speakingOutsideCall) return; }
+  }
+  await speak(r.a);   // Rückfall: iPhone-eigene Stimme
+}
+
 // ---------- Gespräch ----------
 const BYE = /\b(tschüss|tschüs|tschuess|ciao|auflegen|leg auf|bye|baba|servus und tschüss)\b/i;
-async function conversation(greeting) {
+// Wartet auf deine nächste Frage: Aufnahme ODER Text im Feld unten (was zuerst kommt)
+function nextInput() {
+  return new Promise((resolve) => {
+    typeResolve = (t) => { typeResolve = null; if (cancelRec) cancelRec(); resolve({ text: t }); };
+    if (canRecord() && actx) {
+      setState("🎙 Sprich jetzt … (oder unten tippen)");
+      recordUtterance().then((wav) => { if (typeResolve) { typeResolve = null; resolve({ wav }); } })
+        .catch((e) => {
+          sessionStorage.setItem("k_no_rec", "1");
+          toast("Mikrofon geht nicht (" + (e.name || e.message) + "). Erlaube es: Einstellungen → Safari → Mikrofon. Bis dahin: tippen.", 8000);
+          $("typebox").classList.remove("hidden"); setState("✍ Tippe oder diktiere deine Frage");
+        });
+    } else {
+      $("typebox").classList.remove("hidden"); setState("✍ Tippe oder diktiere deine Frage");
+    }
+  });
+}
+async function conversation(pickedUp) {
   if (inCall) return;
   inCall = true;
   $("call").classList.add("active"); $("call").querySelector(".lbl").textContent = "📞 Gespräch läuft";
   $("hangup").classList.remove("hidden");
   let misses = 0;
   try {
-    if (greeting) { addMsg("k", greeting); setState("Kowalski spricht …"); await speak(greeting); }
+    if (pickedUp) {
+      setState("Verbinde …");
+      try {
+        const r = await askVoice("__say__");
+        if (!inCall) return;
+        addMsg("k", r.a); setState("🔊 Kowalski spricht …"); await playAnswer(r);
+      } catch (e) { addMsg("err", e.message); }
+    }
     while (inCall) {
-      setState(hasRecognition() ? "🎙 Ich höre zu … sprich jetzt" : "✍ Tippe oder diktiere deine Frage");
-      const said = await listen();
+      const inp = await nextInput();
       if (!inCall) break;
-      if (!said) {
-        if (++misses >= 3) { setState("Ich habe nichts gehört – aufgelegt."); break; }
-        continue;
+      $("typebox").classList.add("hidden");
+      let r;
+      try {
+        if (inp.text) {
+          addMsg("me", inp.text);
+          setState("💭 Kowalski denkt nach …");
+          try { r = await askVoice("__v__" + inp.text); }      // PC erkennt „Tschüss“ selbst (bye) und antwortet mit Stimme
+          catch (e) { if (BYE.test(inp.text)) r = { a: "Tschüss!", bye: true }; else throw e; }
+        } else if (inp.wav) {
+          setState("📤 Schicke …");
+          const url = await uploadAudio(inp.wav);
+          setState("💭 Kowalski denkt nach …");
+          r = await askVoice("__a__" + url);
+          if (r.q) addMsg("me", r.q);
+        } else {
+          if (++misses >= 3) { setState("Ich habe nichts gehört – aufgelegt."); break; }
+          continue;
+        }
+      } catch (e) {
+        addMsg("err", e.message); r = { a: "Ich erreiche deinen PC gerade nicht.", audio: "" };
       }
-      misses = 0;
-      addMsg("me", said);
-      if (BYE.test(said)) { setState("Tschüss!"); await speak("Tschüss!"); break; }
-      setState("💭 Kowalski denkt nach …");
-      let answer;
-      try { answer = await ask(said); }
-      catch (e) { answer = ""; addMsg("err", e.message); await speak("Ich erreiche deinen PC gerade nicht."); continue; }
       if (!inCall) break;
-      addMsg("k", answer || "…");
+      misses = r.empty ? misses + 1 : 0;
+      addMsg("k", r.a || "…");
       setState("🔊 Kowalski spricht …");
-      await speak(answer);
+      await playAnswer(r);
+      if (r.bye || misses >= 3) break;
     }
   } finally { endCall(); }
 }
 function endCall() {
   inCall = false;
+  if (cancelRec) cancelRec();
   if (recog) { try { recog.abort(); } catch (_) { } recog = null; }
-  if (typeResolve) { typeResolve(""); typeResolve = null; }
+  if (typeResolve) { const t = typeResolve; typeResolve = null; t(""); }
+  if (player) { try { player.pause(); } catch (_) { } }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   $("call").classList.remove("active"); $("call").querySelector(".lbl").textContent = "📞 Kowalski anrufen";
-  $("hangup").classList.add("hidden"); $("typebox").classList.add("hidden");
+  $("hangup").classList.add("hidden"); $("typebox").classList.add("hidden"); $("done").classList.add("hidden");
   setTimeout(() => { if (!inCall) setState(""); }, 2500);
 }
 
@@ -219,14 +361,11 @@ function showIncoming() {
   $("incoming").classList.remove("hidden");
   history.replaceState(null, "", location.pathname);
 }
-async function pickup() {
-  unlockSpeech();
+function pickup() {
+  prepareAudio();                             // im Tipp: Ton + Mikrofon freischalten
   $("incoming").classList.add("hidden");
-  setState("Verbinde …");
   publish("0-start").catch(() => {});        // „abgehoben“ → PC hört auf zu klingeln
-  let say = "";
-  try { say = await fetchAnnouncement(); } catch (_) { }
-  conversation(say || "Hallo, hier ist Kowalski. Was kann ich für dich tun?");
+  conversation(true);
 }
 
 // ---------- Web Push („Kowalski ruft an“) ----------
@@ -279,32 +418,44 @@ $("setup-go").onclick = () => {
   if (takeSetup($("setup-in").value)) { $("setup-in").value = ""; show(); ping(); }
   else toast("Das passt nicht. Nimm den Link aus der Einrichtungs-Mail.");
 };
-$("call").onclick = () => { unlockSpeech(); if (!inCall) conversation(""); };
+$("call").onclick = () => { prepareAudio(); if (!inCall) conversation(false); };
 $("hangup").onclick = () => endCall();
+$("done").onclick = () => { if (finishRec) finishRec(); };
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   const t = $("text").value.trim();
   if (!t) return;
   $("text").value = "";
   if (typeResolve) { const r = typeResolve; typeResolve = null; $("typebox").classList.add("hidden"); r(t); return; }  // im Gespräch
-  unlockSpeech();
+  const loud = $("speak-chat").checked;
+  if (loud) prepareAudio();
   addMsg("me", t);
   $("send").disabled = true; setState("💭 Kowalski denkt nach …");
   try {
-    const a = await ask(t);
-    addMsg("k", a || "…");
-    if ($("speak-chat").checked) { speakingOutsideCall = true; await speak(a); speakingOutsideCall = false; }
+    if (loud) {
+      const r = await askVoice("__v__" + t);
+      addMsg("k", r.a || "…");
+      speakingOutsideCall = true; await playAnswer(r); speakingOutsideCall = false;
+    } else {
+      const a = await ask(t);
+      addMsg("k", a || "…");
+    }
   } catch (err) { addMsg("err", err.message); }
-  finally { $("send").disabled = false; setState(""); }
+  finally { $("send").disabled = false; setState(""); speakingOutsideCall = false; }
 };
 $("push").onclick = enablePush;
 $("ping").onclick = async () => { toast((await ping()) ? "✓ Dein PC ist erreichbar." : "✗ Dein PC antwortet nicht. Ist er an und läuft Kowalski?"); };
-$("test-voice").onclick = () => { unlockSpeech(); speakingOutsideCall = true; speak("Hallo, hier ist Kowalski. So klinge ich.").then(() => { speakingOutsideCall = false; }); };
+$("test-voice").onclick = async () => {   // ganze Kette: PC macht die Sprachdatei, iPhone spielt sie ab
+  prepareAudio(); speakingOutsideCall = true; toast("Einen Moment …");
+  try { await playAnswer(await askVoice("__v__Sag nur: Hallo, hier ist Kowalski. So klinge ich.")); }
+  catch (e) { toast(e.message); }
+  speakingOutsideCall = false;
+};
 $("speak-chat").checked = localStorage.getItem("k_speak_chat") === "1";
 $("speak-chat").onchange = () => localStorage.setItem("k_speak_chat", $("speak-chat").checked ? "1" : "0");
 $("forget").onclick = () => {
   if (!confirm("Wirklich zurücksetzen? Danach brauchst du wieder den Link aus der Einrichtungs-Mail.")) return;
-  ["k_base", "k_vapid", "k_push_key", "k_no_sr"].forEach((k) => localStorage.removeItem(k));
+  ["k_base", "k_vapid", "k_push_key", "k_no_sr", "k_no_rec"].forEach((k) => localStorage.removeItem(k));
   base = ""; vapid = ""; show();
 };
 $("pickup").onclick = pickup;
