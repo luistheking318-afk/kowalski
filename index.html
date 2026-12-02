@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://ntfy.sh; media-src 'self' blob:; img-src 'self' data:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#03050a">
+<meta name="theme-color" content="#02060b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,61 +17,109 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="bg" aria-hidden="true"></div>
 <header>
-  <img src="logo.svg" alt="" class="logo">
-  <b>KOWALSKI</b>
+  <div class="mark" aria-hidden="true"><i></i><b></b></div>
+  <div class="brandbox"><b>KOWALSKI</b><span id="clock"></span></div>
   <span id="status" class="status" title="Ist dein PC erreichbar?"><i></i><span>prüfe …</span></span>
 </header>
 
 <!-- Einrichtung: nur beim ersten Mal -->
 <section id="setup" class="card hidden">
-  <h1>Willkommen 👋</h1>
+  <h1>Willkommen</h1>
   <p>Öffne diese App über den <b>Link aus deiner Einrichtungs-Mail</b> („Kowalski-Anruf: Einrichtungs-Daten“). Dann ist alles automatisch eingerichtet.</p>
   <p class="mut small">Oder füge den Link bzw. den geheimen Namen (beginnt mit <code>kowalski-</code>) hier ein:</p>
   <input id="setup-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…#k=kowalski-… oder kowalski-…">
   <button id="setup-go" class="primary">Speichern</button>
 </section>
 
-<!-- Hauptansicht -->
 <main id="main" class="hidden">
-  <button id="call" class="callbtn"><span class="ring"></span><span class="lbl">📞 Kowalski anrufen</span></button>
-  <div id="state" class="state mut"></div>
-  <button id="done" class="primary hidden">✓ Fertig gesprochen</button>
-  <button id="hangup" class="danger hidden">Auflegen</button>
-
-  <div id="typebox" class="typebox hidden">
-    <p class="small mut" id="type-hint">Tippe ins Feld und dann auf das <b>🎤</b> deiner Tastatur. Sprich und tippe dann auf <b>Senden</b>.</p>
-  </div>
-
-  <div id="log" class="log"></div>
-
-  <form id="form" class="composer">
-    <input id="text" type="text" autocomplete="off" enterkeyhint="send" placeholder="Frag Kowalski etwas …" maxlength="1500">
-    <button id="send" class="primary" type="submit">Senden</button>
-  </form>
-
-  <section class="card">
-    <h2>🔔 Kowalski darf mich anrufen</h2>
-    <p class="small mut" id="push-info">Dann klingelt diese App, wenn Kowalski dich anruft (z. B. morgens mit dem Briefing). Geht nur, wenn die App über <b>„Zum Home-Bildschirm“</b> geöffnet ist.</p>
-    <button id="push">Mitteilungen erlauben</button>
+  <!-- KOWALSKI: Anrufen und Chat -->
+  <section class="view" id="v-call">
+    <button id="call" class="reactor" aria-label="Kowalski anrufen">
+      <span class="r1"></span><span class="r2"></span><span class="r3"></span><em></em>
+    </button>
+    <div class="call-label"><span class="lbl">Kowalski anrufen</span></div>
+    <div id="state" class="state"></div>
+    <button id="done" class="primary hidden">✓ Fertig gesprochen</button>
+    <button id="hangup" class="danger hidden">Auflegen</button>
+    <div id="typebox" class="typebox hidden">
+      <p class="small mut" id="type-hint">Tippe ins Feld und dann auf das <b>🎤</b> deiner Tastatur. Sprich und tippe dann auf <b>Senden</b>.</p>
+    </div>
+    <div id="log" class="log"></div>
+    <form id="form" class="composer">
+      <input id="text" type="text" autocomplete="off" enterkeyhint="send" placeholder="Frag Kowalski etwas …" maxlength="1500">
+      <button id="send" class="primary" type="submit">Senden</button>
+    </form>
   </section>
 
-  <details class="card">
-    <summary>Einstellungen</summary>
-    <label class="check"><input type="checkbox" id="speak-chat"> Antworten auch beim Tippen vorlesen</label>
-    <div class="row">
-      <button id="ping" class="ghost">PC-Verbindung prüfen</button>
-      <button id="test-voice" class="ghost">Stimme testen</button>
+  <!-- HEUTE: Stundenplan, Änderungen, Termine, Erinnerungen -->
+  <section class="view hidden" id="v-today">
+    <div class="vhead"><h2>Heute</h2><button class="ghost small refresh" data-refresh="1">↻</button></div>
+    <div id="d-changes"></div>
+    <div class="card">
+      <div class="seg" id="tt-seg"><button data-day="0" class="on">Heute</button><button data-day="1">Morgen</button></div>
+      <div id="d-lessons" class="lessons"><div class="mut small">Lädt …</div></div>
     </div>
-    <button id="forget" class="ghost danger">App zurücksetzen (geheimen Namen löschen)</button>
-    <p class="small mut">Ehrlich: Gespräche laufen verschlüsselt (HTTPS) über den Gratis-Dienst ntfy.sh. Wer deinen geheimen Namen nicht kennt, kommt nicht ran. Diese App speichert keine Passwörter. Der PC muss laufen.</p>
-  </details>
+    <div class="card"><h3>Termine</h3><div id="d-events" class="list"></div></div>
+    <div class="card"><h3>Erinnerungen</h3><div id="d-rem" class="list"></div></div>
+  </section>
+
+  <!-- WETTER -->
+  <section class="view hidden" id="v-weather">
+    <div class="vhead"><h2>Wetter</h2><button class="ghost small refresh" data-refresh="1">↻</button></div>
+    <div class="card wx-now" id="d-wx-now"><div class="mut small">Lädt …</div></div>
+    <div id="d-wx-days" class="wx-days"></div>
+  </section>
+
+  <!-- AUFGABEN -->
+  <section class="view hidden" id="v-tasks">
+    <div class="vhead"><h2>Aufgaben</h2><button class="ghost small refresh" data-refresh="1">↻</button></div>
+    <form id="f-task" class="composer inline">
+      <input id="task-in" type="text" maxlength="200" placeholder="Neue Aufgabe …" autocomplete="off" enterkeyhint="done">
+      <button class="primary" type="submit">+</button>
+    </form>
+    <div class="card"><div id="d-tasks" class="list"><div class="mut small">Lädt …</div></div></div>
+  </section>
+
+  <!-- MEHR: Nachrichten, Mails, Sport, Einstellungen -->
+  <section class="view hidden" id="v-more">
+    <div class="vhead"><h2>Mehr</h2><button class="ghost small refresh" data-refresh="1">↻</button></div>
+    <div class="card"><h3>Mails</h3><div id="d-mails" class="list"></div></div>
+    <div class="card"><h3>Nachrichten</h3><div id="d-news" class="list"></div></div>
+    <div class="card"><h3>Sport</h3><div id="d-sport" class="list"></div></div>
+    <p class="mut small" id="d-meta"></p>
+
+    <section class="card">
+      <h3>🔔 Kowalski darf mich anrufen</h3>
+      <p class="small mut" id="push-info">Dann klingelt diese App, wenn Kowalski dich anruft (z. B. morgens mit dem Briefing). Geht nur, wenn die App über <b>„Zum Home-Bildschirm“</b> geöffnet ist.</p>
+      <button id="push">Mitteilungen erlauben</button>
+    </section>
+    <details class="card">
+      <summary>Einstellungen</summary>
+      <label class="check"><input type="checkbox" id="speak-chat"> Antworten auch beim Tippen vorlesen</label>
+      <div class="row">
+        <button id="ping" class="ghost">PC-Verbindung prüfen</button>
+        <button id="test-voice" class="ghost">Stimme testen</button>
+      </div>
+      <button id="forget" class="ghost danger">App zurücksetzen (geheimen Namen löschen)</button>
+      <p class="small mut">Ehrlich: Alles läuft verschlüsselt (HTTPS) über den Gratis-Dienst ntfy.sh und liegt dort nur ein paar Stunden. Wer deinen geheimen Namen nicht kennt, kommt nicht ran. Der PC muss laufen.</p>
+    </details>
+  </section>
 </main>
+
+<nav id="tabs" class="tabs hidden">
+  <button data-v="call" class="on"><i class="ti ti-k"></i><span>Kowalski</span></button>
+  <button data-v="today"><i class="ti ti-cal"></i><span>Heute</span></button>
+  <button data-v="weather"><i class="ti ti-wx"></i><span>Wetter</span></button>
+  <button data-v="tasks"><i class="ti ti-ok"></i><span>Aufgaben</span></button>
+  <button data-v="more"><i class="ti ti-more"></i><span>Mehr</span></button>
+</nav>
 
 <!-- Eingehender Anruf (nach Antippen der Mitteilung) -->
 <div id="incoming" class="overlay hidden">
   <div class="incard">
-    <img src="icon-192.png" alt="" class="inlogo">
+    <div class="reactor big" aria-hidden="true"><span class="r1"></span><span class="r2"></span><span class="r3"></span><em></em></div>
     <h1>Kowalski ruft an</h1>
     <button id="pickup" class="pickup">📞 Abheben</button>
     <button id="decline" class="ghost">Ablehnen</button>

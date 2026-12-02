@@ -52,23 +52,26 @@ if (location.hash) {
 }
 
 // ---------- ntfy ----------
-async function publish(text) {
-  const r = await fetch(NTFY + "/" + base + "-ask", { method: "POST", body: text, cache: "no-store", referrerPolicy: "no-referrer" });
-  if (!r.ok) throw new Error(r.status === 429 ? "Zu viele Anfragen – kurz warten." : "ntfy antwortet nicht (" + r.status + ")");
+// Schickt Text (oder eine Aufnahme MIT dem Text in derselben Nachricht – spart das Gratis-Limit) an <basis>-ask.
+async function publish(text, blob) {
+  const url = NTFY + "/" + base + "-ask" + (blob ? "?filename=frage.wav&message=" + encodeURIComponent(text) : "");
+  const r = await fetch(url, { method: "POST", body: blob || text, cache: "no-store", referrerPolicy: "no-referrer" });
+  if (!r.ok) throw new Error(r.status === 429 ? "Gratis-Tageslimit von ntfy erreicht. Später nochmal." : "ntfy antwortet nicht (" + r.status + ")");
 }
 
-// Schickt „<zahl>-<text>“ und wartet auf die Antwort auf <basis>-r<zahl> (mehrteilige Antworten werden zusammengefügt).
-function ask(text, timeoutMs = 90000) {
+// Schickt „<zahl>-<text>“ und wartet auf die Antwort auf <basis>-r<zahl>.
+// Ergebnis: { text, att } – att = Adresse eines Anhangs (Sprachdatei/Überblick), der in derselben Nachricht kam.
+function askFull(text, timeoutMs = 90000, blob = null) {
   const id = rid();
   const since = Math.floor(Date.now() / 1000) - 60;
   return new Promise((resolve, reject) => {
     const parts = [];
-    let done = false, idle = null;
+    let att = "", done = false, idle = null;
     const es = new EventSource(`${NTFY}/${base}-r${id}/sse?since=${since}`);
     const finish = (err) => {
       if (done) return; done = true;
       clearTimeout(timer); clearTimeout(idle); es.close();
-      err ? reject(err) : resolve(parts.join(" ").trim());
+      err ? reject(err) : resolve({ text: parts.join(" ").trim(), att });
     };
     const timer = setTimeout(() => finish(parts.length ? null : new Error("Keine Antwort von deinem PC. Läuft Kowalski?")), timeoutMs);
     es.onmessage = (ev) => {
@@ -76,17 +79,21 @@ function ask(text, timeoutMs = 90000) {
         const m = JSON.parse(ev.data);
         if (m.event && m.event !== "message") return;
         parts.push(m.message || "");
-        clearTimeout(idle); idle = setTimeout(() => finish(null), 1500);
+        if (m.attachment && m.attachment.url) att = m.attachment.url;
+        // einteilige Antworten (JSON, „ok“) sofort fertig; lange Texte kommen in Teilen → kurz auf weitere warten
+        const whole = parts.length === 1 && (/^\{[\s\S]*\}$/.test(parts[0]) || parts[0] === "ok" || att);
+        clearTimeout(idle); idle = setTimeout(() => finish(null), whole ? 0 : 1500);
       } catch (_) { /* Keepalive o. Ä. */ }
     };
     let opened = false;
     es.onopen = () => {
       if (opened) return; opened = true;
-      publish(id + "-" + text).catch(finish);
+      publish(id + "-" + text, blob).catch(finish);
     };
     es.onerror = () => { if (!opened) finish(new Error("Keine Verbindung zu ntfy.sh. Internet an?")); };
   });
 }
+async function ask(text, timeoutMs = 90000) { return (await askFull(text, timeoutMs)).text; }
 
 async function ping() {
   if (!base) return false;
@@ -250,17 +257,14 @@ async function recordUtterance() {
     src.connect(proc); proc.connect(actx.destination);   // gibt nichts aus (Ausgabe bleibt still)
   });
 }
-async function uploadAudio(blob) {
-  const r = await fetch(`${NTFY}/${base}-up?filename=frage.wav`, { method: "POST", body: blob, cache: "no-store" });
-  if (!r.ok) throw new Error("Aufnahme konnte nicht verschickt werden (" + r.status + ")");
-  const j = await r.json();
-  if (!j.attachment || !j.attachment.url) throw new Error("ntfy hat die Aufnahme nicht angenommen");
-  return j.attachment.url;
-}
-async function askVoice(cmd) {
-  const raw = await ask(cmd, 120000);
-  try { const j = JSON.parse(raw); if (j && typeof j.a === "string") return j; } catch (_) { }
-  return { q: "", a: raw, audio: "" };
+// Antwort im Sprach-Modus: JSON {q, a, audio}; „audio“: "att" = Sprachdatei hängt an derselben Nachricht
+async function askVoice(cmd, blob = null) {
+  const r = await askFull(cmd, 120000, blob);
+  try {
+    const j = JSON.parse(r.text);
+    if (j && typeof j.a === "string") { if (j.audio === "att") j.audio = r.att || ""; return j; }
+  } catch (_) { }
+  return { q: "", a: r.text, audio: r.att || "" };
 }
 async function playAnswer(r) {
   if (r.audio && player) {
@@ -299,7 +303,7 @@ function nextInput() {
 async function conversation(pickedUp) {
   if (inCall) return;
   inCall = true;
-  $("call").classList.add("active"); $("call").querySelector(".lbl").textContent = "📞 Gespräch läuft";
+  $("call").classList.add("active"); document.querySelector(".call-label .lbl").textContent = "Gespräch läuft";
   $("hangup").classList.remove("hidden");
   let misses = 0;
   try {
@@ -323,10 +327,8 @@ async function conversation(pickedUp) {
           try { r = await askVoice("__v__" + inp.text); }      // PC erkennt „Tschüss“ selbst (bye) und antwortet mit Stimme
           catch (e) { if (BYE.test(inp.text)) r = { a: "Tschüss!", bye: true }; else throw e; }
         } else if (inp.wav) {
-          setState("📤 Schicke …");
-          const url = await uploadAudio(inp.wav);
-          setState("💭 Kowalski denkt nach …");
-          r = await askVoice("__a__" + url);
+          setState("💭 Kowalski hört zu und denkt nach …");
+          r = await askVoice("__a__", inp.wav);          // Aufnahme + Frage in EINER Nachricht
           if (r.q) addMsg("me", r.q);
         } else {
           if (++misses >= 3) { setState("Ich habe nichts gehört – aufgelegt."); break; }
@@ -351,13 +353,14 @@ function endCall() {
   if (typeResolve) { const t = typeResolve; typeResolve = null; t(""); }
   if (player) { try { player.pause(); } catch (_) { } }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  $("call").classList.remove("active"); $("call").querySelector(".lbl").textContent = "📞 Kowalski anrufen";
+  $("call").classList.remove("active"); document.querySelector(".call-label .lbl").textContent = "Kowalski anrufen";
   $("hangup").classList.add("hidden"); $("typebox").classList.add("hidden"); $("done").classList.add("hidden");
   setTimeout(() => { if (!inCall) setState(""); }, 2500);
 }
 
 // Eingehender Anruf: App wurde über die Mitteilung mit ?call=1 geöffnet
 function showIncoming() {
+  if (typeof goView === "function") goView("call");
   $("incoming").classList.remove("hidden");
   history.replaceState(null, "", location.pathname);
 }
@@ -409,10 +412,127 @@ async function updatePushButton() {
   else b.textContent = "Mitteilungen erlauben";
 }
 
+// ---------- Überblick vom PC (Stundenplan, Termine, Wetter, Aufgaben, Mails, News, Sport) ----------
+let dash = null, dashAt = 0, dashLoading = null, ttDay = 0, view = "call";
+function mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function fill(id, nodes, emptyText) { $(id).replaceChildren(...(nodes.length ? nodes : [mk("div", "empty", emptyText)])); }
+function item(main, sub, time, extra) {
+  const r = mk("div", "item");
+  if (time != null) r.append(mk("div", "tm", time));
+  const g = mk("div", "grow"); g.append(mk("div", "t", main)); if (sub) g.append(mk("div", "s", sub));
+  r.append(g); if (extra) r.append(extra);
+  return r;
+}
+async function loadDash(force) {
+  if (!base) return;
+  if (!force && dash && Date.now() - dashAt < 120000) return render();
+  if (dashLoading) return dashLoading;
+  dashLoading = (async () => {
+    document.querySelectorAll("[data-refresh]").forEach((b) => { b.disabled = true; b.textContent = "…"; });
+    try {
+      const r = await askFull("__dash__", 40000);
+      const j = JSON.parse(r.text);
+      if (j.error) throw new Error(j.error);
+      const url = j.dash === "att" ? r.att : j.dash;
+      if (!url) throw new Error("Überblick kam nicht an");
+      dash = await (await fetch(url, { cache: "no-store" })).json();
+      dashAt = Date.now();
+      localStorage.setItem("k_dash", JSON.stringify(dash));   // zum Anzeigen, wenn der PC gerade aus ist
+    } catch (e) {
+      if (!dash) { try { dash = JSON.parse(localStorage.getItem("k_dash") || "null"); } catch (_) { } }
+      toast((e.message || "Fehler") + (dash ? " – zeige den letzten Stand." : ""), 5000);
+    } finally {
+      dashLoading = null;
+      document.querySelectorAll("[data-refresh]").forEach((b) => { b.disabled = false; b.textContent = "↻"; });
+      render();
+    }
+  })();
+  return dashLoading;
+}
+function render() {
+  const d = dash; if (!d) return;
+  const nowHM = new Date().toTimeString().slice(0, 5);
+  // Heute: Änderungen + Stundenplan
+  const ch = d.aenderungen || [];
+  $("d-changes").replaceChildren(...ch.length ? [mk("div", "warnbox", "⚠ Stundenplan-Änderungen\n" + ch.slice(0, 4).map((c) => "• " + c).join("\n")
+    + (ch.length > 4 ? "\n… und " + (ch.length - 4) + " weitere" : ""))] : []);
+  const day = (d.stunden || [])[ttDay];
+  if (!d.stunden) fill("d-lessons", [], "Stundenplan gerade nicht verfügbar.");
+  else fill("d-lessons", (day ? day.liste : []).map((l) => {
+    const r = mk("div", "lesson" + (l.entfall ? " off" : "") + (ttDay === 0 && l.ende && l.ende < nowHM ? " past" : "")
+      + (ttDay === 0 && l.start <= nowHM && (!l.ende || nowHM < l.ende) ? " now" : ""));
+    const g = mk("div", "grow"); g.append(mk("div", "t", l.fach + (l.entfall ? " – entfällt" : "")), mk("div", "s", [l.raum, l.info].filter(Boolean).join(" · ")));
+    r.append(mk("div", "tm", l.start), mk("div", "dot"), g); return r;
+  }), "Keine Stunden. 🎉");
+  const today = new Date().toISOString().slice(0, 10);
+  fill("d-events", (d.termine || []).map((e) => item(e.titel, [e.tag === today ? "heute" : new Date(e.tag).toLocaleDateString("de-AT", { weekday: "short", day: "2-digit", month: "2-digit" }), e.ort].filter(Boolean).join(" · "), e.zeit)),
+    d.termine ? "Keine Termine in den nächsten Tagen." : "Termine gerade nicht verfügbar.");
+  fill("d-rem", (d.erinnerungen || []).map((r) => item(r.text, "", r.zeit.slice(6) || r.zeit)), "Keine Erinnerungen.");
+  // Wetter
+  const w = d.wetter;
+  if (w) {
+    const now = mk("div", "card wx-now"); const t = mk("div");
+    t.append(mk("div", "temp", Math.round(w.temp) + "°"), mk("div", "txt", w.text), mk("div", "s mut small", w.ort + (w.wind != null ? " · Wind " + Math.round(w.wind) + " km/h" : "")));
+    $("d-wx-now").replaceChildren(mk("div", "ic", w.icon), t);
+    $("d-wx-days").replaceChildren(...w.tage.map((x, i) => {
+      const c = mk("div", "wx-day"); const mm = mk("div", "mm");
+      mm.append(mk("b", null, Math.round(x.max) + "°"), document.createTextNode(" / " + Math.round(x.min) + "°"));
+      c.append(mk("div", "d", i === 0 ? "Heute" : i === 1 ? "Morgen" : new Date(x.datum).toLocaleDateString("de-AT", { weekday: "short" })),
+        mk("div", "i", x.icon), mm, mk("div", "r", x.text + (x.regen != null ? " · ☂ " + x.regen + " %" : "")));
+      return c;
+    }));
+  } else $("d-wx-now").replaceChildren(mk("div", "empty", "Wetter gerade nicht verfügbar."));
+  // Aufgaben
+  fill("d-tasks", (d.aufgaben || []).map((a) => {
+    const b = mk("button", "ghost", "✓"); b.setAttribute("aria-label", "Erledigt");
+    b.onclick = async () => {
+      b.disabled = true;
+      try { if ((await ask("__task_done__" + a.id, 20000)) !== "ok") throw new Error("Nicht gefunden"); d.aufgaben = d.aufgaben.filter((x) => x.id !== a.id); render(); toast("Erledigt ✓"); }
+      catch (e) { b.disabled = false; toast(e.message); }
+    };
+    const r = item(a.titel, a.faellig ? "fällig " + new Date(a.faellig).toLocaleDateString("de-AT") : "", null, b);
+    if (a.prio === 1) r.classList.add("prio1");
+    return r;
+  }), "Nichts offen. 🎉");
+  // Mehr
+  fill("d-mails", (d.mails || []).map((m) => item((m.neu ? "● " : "") + m.betreff, m.von.replace(/<.*>/, "").trim() + " · " + m.quelle)), d.mails ? "Keine neuen Mails." : "Mails gerade nicht verfügbar.");
+  fill("d-news", (d.news || []).map((n) => {
+    const r = item(n.titel, [n.kat, n.quelle].filter(Boolean).join(" · "));
+    if (n.link && /^https:\/\//.test(n.link)) { const a = mk("a"); a.href = n.link; a.target = "_blank"; a.rel = "noopener noreferrer"; a.append(...r.childNodes); r.append(a); }
+    return r;
+  }), "Noch keine Nachrichten von heute.");
+  fill("d-sport", (d.sport || []).map((s) => item(s)), "Keine Sportergebnisse.");
+  $("d-meta").textContent = "Stand " + d.stand + " Uhr" + ((d.fehler || []).length ? " · nicht erreichbar: " + d.fehler.join("; ") : "");
+}
+function goView(v) {
+  view = v;
+  document.querySelectorAll(".view").forEach((x) => x.classList.toggle("hidden", x.id !== "v-" + v));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  window.scrollTo(0, 0);
+  if (v !== "call") loadDash(false);
+}
+document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => goView(b.dataset.v)));
+document.querySelectorAll("[data-refresh]").forEach((b) => (b.onclick = () => loadDash(true)));
+document.querySelectorAll("#tt-seg button").forEach((b) => (b.onclick = () => {
+  ttDay = +b.dataset.day; document.querySelectorAll("#tt-seg button").forEach((x) => x.classList.toggle("on", x === b)); render();
+}));
+$("f-task").onsubmit = async (e) => {
+  e.preventDefault();
+  const t = $("task-in").value.trim(); if (!t) return;
+  $("task-in").value = "";
+  try {
+    if ((await ask("__task_add__" + t, 20000)) !== "ok") throw new Error("Hat nicht geklappt");
+    toast("Aufgabe gespeichert ✓"); loadDash(true);
+  } catch (err) { toast(err.message); $("task-in").value = t; }
+};
+function clockTick() { const c = $("clock"); if (c) c.textContent = new Date().toLocaleString("de-AT", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+setInterval(clockTick, 15000); clockTick();
+
 // ---------- Oberfläche ----------
 function show() {
   $("setup").classList.toggle("hidden", !!base);
   $("main").classList.toggle("hidden", !base);
+  $("tabs").classList.toggle("hidden", !base);
 }
 $("setup-go").onclick = () => {
   if (takeSetup($("setup-in").value)) { $("setup-in").value = ""; show(); ping(); }
@@ -455,7 +575,7 @@ $("speak-chat").checked = localStorage.getItem("k_speak_chat") === "1";
 $("speak-chat").onchange = () => localStorage.setItem("k_speak_chat", $("speak-chat").checked ? "1" : "0");
 $("forget").onclick = () => {
   if (!confirm("Wirklich zurücksetzen? Danach brauchst du wieder den Link aus der Einrichtungs-Mail.")) return;
-  ["k_base", "k_vapid", "k_push_key", "k_no_sr", "k_no_rec"].forEach((k) => localStorage.removeItem(k));
+  ["k_base", "k_vapid", "k_push_key", "k_no_sr", "k_no_rec", "k_dash"].forEach((k) => localStorage.removeItem(k));
   base = ""; vapid = ""; show();
 };
 $("pickup").onclick = pickup;
