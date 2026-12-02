@@ -109,17 +109,6 @@ async function ping() {
   }
 }
 
-// letzte Ansage von <basis>-say (z. B. das Briefing), nur die der letzten 10 Minuten
-async function fetchAnnouncement() {
-  const r = await fetch(`${NTFY}/${base}-say/json?poll=1&since=10m`, { cache: "no-store" });
-  if (!r.ok) return "";
-  const msgs = (await r.text()).split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } })
-    .filter((m) => m && m.event === "message");
-  if (!msgs.length) return "";
-  const last = msgs[msgs.length - 1].time;
-  return msgs.filter((m) => m.time >= last - 20).map((m) => m.message).join(" ");
-}
-
 // ---------- Sprache ----------
 function germanVoice() {
   const vs = speechSynthesis.getVoices();
@@ -512,6 +501,10 @@ function render() {
   fill("d-events", (d.termine || []).map((e) => item(e.titel, [e.tag === today ? "heute" : new Date(e.tag).toLocaleDateString("de-AT", { weekday: "short", day: "2-digit", month: "2-digit" }), e.ort].filter(Boolean).join(" · "), e.zeit)),
     d.termine ? "Keine Termine in den nächsten Tagen." : "Termine gerade nicht verfügbar.");
   fill("d-rem", (d.erinnerungen || []).map((r) => item(r.text, "", r.zeit.slice(6) || r.zeit)), "Keine Erinnerungen.");
+  fill("d-tests", (d.tests || []).map((t) => item(`${t.art} ${t.fach}`, new Date(t.datum).toLocaleDateString("de-AT", { weekday: "long", day: "numeric", month: "long" }))),
+    "Nichts eingetragen. Sag z. B. „Mathe-Test am Freitag“.");
+  fill("d-research", (d.recherchen || []).map((r) => item(r.thema, r.status === "fertig" ? "fertig ✓ – Bericht im OneDrive" : `${r.status} · ${r.fertig}/${r.gesamt} Teilfragen`)),
+    "Keine Recherchen. Sag z. B. „Finde alles über … heraus“.");
   // Wetter
   const w = d.wetter;
   if (w) {
@@ -540,10 +533,20 @@ function render() {
   }), "Nichts offen. 🎉");
   // Mehr
   fill("d-mails", (d.mails || []).map((m) => item((m.neu ? "● " : "") + m.betreff, m.von.replace(/<.*>/, "").trim() + " · " + m.quelle)), d.mails ? "Keine neuen Mails." : "Mails gerade nicht verfügbar.");
-  fill("d-news", (d.news || []).map((n) => {
-    const r = item(n.titel, [n.kat, n.quelle].filter(Boolean).join(" · "));
-    if (n.link && /^https:\/\//.test(n.link)) { const a = mk("a"); a.href = n.link; a.target = "_blank"; a.rel = "noopener noreferrer"; a.append(...r.childNodes); r.append(a); }
-    return r;
+  fill("d-news", (d.news || []).map((n, i) => {
+    // Nachrichten-Karte: erste groß mit Bild, danach kompakt mit Vorschaubild
+    const a = mk("a", "ncard" + (i === 0 ? " lead" : ""));
+    if (n.link && /^https:\/\//.test(n.link)) { a.href = n.link; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    const pic = mk("div", "npic");
+    if (n.bild && /^https:\/\//.test(n.bild)) {
+      const im = mk("img"); im.src = n.bild; im.alt = ""; im.loading = "lazy"; im.referrerPolicy = "no-referrer";
+      im.onerror = () => { pic.classList.add("none"); im.remove(); }; pic.append(im);
+    } else pic.classList.add("none");
+    const g = mk("div", "ntext");
+    g.append(mk("div", "nkat", n.kat), mk("div", "t", n.titel));
+    if (i === 0 && n.kurz) g.append(mk("div", "s", n.kurz));
+    g.append(mk("div", "s", n.quelle));
+    a.append(pic, g); return a;
   }), "Noch keine Nachrichten von heute.");
   fill("d-sport", (d.sport || []).map((s) => item(s)), "Keine Sportergebnisse.");
   $("d-meta").textContent = "Stand " + d.stand + " Uhr" + ((d.fehler || []).length ? " · nicht erreichbar: " + d.fehler.join("; ") : "");
@@ -571,6 +574,80 @@ $("f-task").onsubmit = async (e) => {
 };
 function clockTick() { const c = $("clock"); if (c) c.textContent = new Date().toLocaleString("de-AT", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
 setInterval(clockTick, 15000); clockTick();
+
+// ---------- Test-Knopf „Alles prüfen“ ----------
+let pushTestSeen = null;
+async function runSelfTest() {
+  prepareAudio();                                    // im Tipp: Ton freischalten
+  const box = $("selftest"), btn = $("selftest-go");
+  btn.disabled = true; btn.textContent = "Prüfe …"; box.replaceChildren();
+  const row = (name) => { const r = item(name, "prüfe …", null, mk("span", "tm", "…")); box.append(r); return r; };
+  const set = (r, ok, detail, fix) => {
+    r.querySelector(".tm").textContent = ok === true ? "✅" : ok === false ? "❌" : "⚠️";
+    r.querySelector(".s").textContent = detail + (fix ? " → " + fix : "");
+  };
+  // 1. Als App vom Home-Bildschirm?
+  let r = row("Als App installiert");
+  const standalone = window.navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+  set(r, standalone ? true : null, standalone ? "ja" : "läuft im Browser", standalone ? "" : "Teilen → „Zum Home-Bildschirm“, dann über das Symbol öffnen (nur so gehen Mitteilungen).");
+  // 2. PC erreichbar
+  r = row("PC erreichbar");
+  let t0 = performance.now(), pcOk = false;
+  try { pcOk = (await ask("__ping__", 20000)) === "ok"; } catch (_) { }
+  set(r, pcOk, pcOk ? "Antwort in " + ((performance.now() - t0) / 1000).toFixed(1) + " s" : "keine Antwort", pcOk ? "" : "PC an? Kowalski läuft? Internet am Handy?");
+  // 3. Zustand am PC
+  if (pcOk) {
+    r = row("Kowalski am PC");
+    try {
+      const s = JSON.parse(await ask("__selftest__", 20000));
+      const bad = [];
+      if (!s.ki) bad.push("keine KI eingerichtet");
+      if (!s.stimme) bad.push("Stimme fehlt");
+      if (s.sicherung_h == null || s.sicherung_h > 36) bad.push("Sicherung alt");
+      if (s.ntfy_rest != null && s.ntfy_rest < 40) bad.push("ntfy-Tageslimit fast leer (" + s.ntfy_rest + ")");
+      set(r, bad.length ? false : true, bad.length ? bad.join(", ") : "KI, Stimme und Sicherung ok" + (s.ntfy_rest != null ? " · ntfy heute noch " + s.ntfy_rest : ""),
+        bad.length ? "Am PC unter Einstellungen → Gesundheit nachsehen." : "");
+    } catch (e) { set(r, false, e.message); }
+  }
+  // 4. Mikrofon
+  r = row("Mikrofon");
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    st.getTracks().forEach((x) => x.stop()); sessionStorage.removeItem("k_no_rec");
+    set(r, true, "erlaubt");
+  } catch (e) { set(r, false, "gesperrt (" + (e.name || e.message) + ")", "iPhone-Einstellungen → Safari → Mikrofon → Erlauben; beim Anruf auf „Erlauben“ tippen."); }
+  // 5. Stimme abspielen
+  if (pcOk) {
+    r = row("Stimme / Lautsprecher");
+    try {
+      speakingOutsideCall = true;
+      const v = await askVoice("__v__Sag nur: Test erfolgreich, ich bin startklar.");
+      await playAnswer(v); speakingOutsideCall = false;
+      set(r, v.audio || (v.audios && v.audios.length) ? true : null, v.audio || (v.audios && v.audios.length) ? "abgespielt – hast du „Test erfolgreich“ gehört?" : "ohne Sprachdatei (iPhone-Stimme)",
+        "Nichts gehört? Lautstärke hoch, Lautlos-Schalter aus.");
+    } catch (e) { speakingOutsideCall = false; set(r, false, e.message); }
+  }
+  // 6. Mitteilungen
+  r = row("Mitteilungen („Kowalski ruft an“)");
+  if (!("Notification" in window) || !("PushManager" in window)) set(r, false, "nicht möglich in diesem Fenster", "App über das Home-Bildschirm-Symbol öffnen (iOS 16.4+).");
+  else if (Notification.permission !== "granted") set(r, false, "nicht erlaubt", "Unten auf „Mitteilungen erlauben“ tippen.");
+  else if (pcOk) {
+    pushTestSeen = false;
+    try {
+      const p = JSON.parse(await ask("__pushtest__", 20000));
+      if (!p.devices) set(r, false, "PC kennt dieses Handy nicht", "Unten auf „Mitteilungen erlauben“ tippen.");
+      else {
+        for (let i = 0; i < 20 && !pushTestSeen; i++) await new Promise((x) => setTimeout(x, 500));
+        set(r, pushTestSeen ? true : null, pushTestSeen ? "Test-Mitteilung angekommen" : "gesendet – ist oben eine Mitteilung „✓ Kowalski-Test“ erschienen?",
+          pushTestSeen ? "" : "Keine? Einstellungen → Mitteilungen → Kowalski → Erlauben, Fokus aus.");
+      }
+    } catch (e) { set(r, false, e.message); }
+    pushTestSeen = null;
+  }
+  btn.disabled = false; btn.textContent = "Nochmal prüfen";
+}
+$("selftest-go").onclick = runSelfTest;
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.pushTest && pushTestSeen === false) pushTestSeen = true; });
 
 // ---------- Oberfläche ----------
 function show() {
