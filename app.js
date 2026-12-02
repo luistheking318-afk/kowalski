@@ -202,7 +202,7 @@ function prepareAudio() {
     if (actx && actx.state === "suspended") actx.resume().catch(() => {});
   }
 }
-function encodeWav(chunks, rate, outRate = 16000) {
+function encodeWav(chunks, rate, outRate = 12000) {
   let len = 0; for (const c of chunks) len += c.length;
   const all = new Float32Array(len); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
   const ratio = rate / outRate, n = Math.max(1, Math.floor(all.length / ratio));
@@ -252,31 +252,75 @@ async function recordUtterance() {
       if (rms > thr) { started = true; lastVoice = now; }
       if (!started) { pre.push(d); while (pre.length > 6) pre.shift(); if (now - t0 > 12000) finish(false); return; }
       chunks.push(d);
-      if (now - lastVoice > 1300 || now - t0 > 30000) finish(true);
+      if (now - lastVoice > 1000 || now - t0 > 30000) finish(true);
     };
     src.connect(proc); proc.connect(actx.destination);   // gibt nichts aus (Ausgabe bleibt still)
   });
 }
-// Antwort im Sprach-Modus: JSON {q, a, audio}; „audio“: "att" = Sprachdatei hängt an derselben Nachricht
-async function askVoice(cmd, blob = null) {
-  const r = await askFull(cmd, 120000, blob);
-  try {
-    const j = JSON.parse(r.text);
-    if (j && typeof j.a === "string") { if (j.audio === "att") j.audio = r.att || ""; return j; }
-  } catch (_) { }
-  return { q: "", a: r.text, audio: r.att || "" };
+// Antwort im Sprach-Modus. Der PC schickt die Stimme in Stücken: 1. Nachricht = Text + erstes Stück,
+// danach („more“) weitere Stücke {part, audio:"att"}. Ergebnis: {q, a, audios:[...], next()}.
+function askVoice(cmd, blob = null, timeoutMs = 120000) {
+  const id = rid();
+  const since = Math.floor(Date.now() / 1000) - 60;
+  return new Promise((resolve, reject) => {
+    const audios = []; let waiters = [], first = null, ended = false, gotFirst = false;
+    const es = new EventSource(`${NTFY}/${base}-r${id}/sse?since=${since}`);
+    const wake = () => { const w = waiters; waiters = []; w.forEach((f) => f()); };
+    const close = () => { if (!ended) { ended = true; es.close(); clearTimeout(timer); wake(); } };
+    const timer = setTimeout(() => { if (!gotFirst) reject(new Error("Keine Antwort von deinem PC. Läuft Kowalski?")); close(); }, timeoutMs);
+    const res = {
+      q: "", a: "", audios,
+      // nächstes Sprach-Stück i (wartet, bis es da ist); null = keins mehr
+      async at(i) {
+        while (audios.length <= i && !ended) await new Promise((w) => { waiters.push(w); setTimeout(w, 30000); });
+        return audios[i] || null;
+      },
+    };
+    es.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+      if (m.event && m.event !== "message") return;
+      const att = m.attachment && m.attachment.url;
+      let j = null; try { j = JSON.parse(m.message || ""); } catch (_) { }
+      if (!gotFirst) {
+        gotFirst = true;
+        if (j && typeof j.a === "string") Object.assign(res, j, { audios });
+        else res.a = m.message || "";
+        if (att && (!j || j.audio === "att")) audios.push(att);
+        if (!j || !j.more) close();
+        resolve(res); wake();
+        return;
+      }
+      if (j && att) audios.push(att);
+      if (!j || !j.more) close();
+      wake();
+    };
+    let opened = false;
+    es.onopen = () => { if (opened) return; opened = true; publish(id + "-" + cmd, blob).catch((e) => { if (!gotFirst) reject(e); close(); }); };
+    es.onerror = () => { if (!opened) { reject(new Error("Keine Verbindung zu ntfy.sh. Internet an?")); close(); } };
+  });
 }
+// Spielt alle Sprach-Stücke nacheinander; das nächste wird schon geladen, während das aktuelle läuft.
 async function playAnswer(r) {
-  if (r.audio && player) {
+  const getUrl = (i) => (r.at ? r.at(i) : Promise.resolve(i === 0 ? r.audio : null));
+  const load = (u) => (u ? fetch(u, { cache: "no-store" }).then((x) => x.blob()) : Promise.resolve(null));  // als Datei: Safari spielt das zuverlässig
+  let played = 0;
+  if (player) {
     try {
-      const b = await (await fetch(r.audio, { cache: "no-store" })).blob();   // als Datei holen: Safari spielt das zuverlässig
-      const url = URL.createObjectURL(b);
-      setAudioSession("playback");
-      player.src = url;
-      await new Promise((res, rej) => { player.onended = res; player.onerror = () => rej(new Error("Abspielen")); player.play().catch(rej); });
-      URL.revokeObjectURL(url);
-      return;
-    } catch (e) { if (!inCall && !speakingOutsideCall) return; }
+      let next = getUrl(0).then(load);
+      for (let i = 0; ; i++) {
+        const b = await next;
+        if (!b) break;
+        next = getUrl(i + 1).then(load);
+        if (!inCall && !speakingOutsideCall) return;
+        const url = URL.createObjectURL(b);
+        setAudioSession("playback");
+        player.src = url;
+        await new Promise((res, rej) => { player.onended = res; player.onerror = () => rej(new Error("Abspielen")); player.play().catch(rej); });
+        URL.revokeObjectURL(url);
+        played++;
+      }
+      if (played) return;
+    } catch (e) { if (played || (!inCall && !speakingOutsideCall)) return; }
   }
   await speak(r.a);   // Rückfall: iPhone-eigene Stimme
 }
