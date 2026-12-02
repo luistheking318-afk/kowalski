@@ -1,5 +1,5 @@
 // Service-Worker der Kowalski-Web-App: App-Hülle offline, ntfy nie zwischenspeichern, „Kowalski ruft an“ anzeigen.
-const CACHE = "kowalski-webapp-v5";
+const CACHE = "kowalski-webapp-v9";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "apple-touch-icon.png", "logo.svg"];
 
@@ -32,7 +32,10 @@ self.addEventListener("push", (e) => {
   e.waitUntil(self.registration.showNotification(d.title || "Kowalski", {
     body: d.body || "", icon: "icon-192.png", badge: "icon-192.png", tag: d.tag || "kowalski",
     requireInteraction: d.tag === "kowalski-call", data: { url: target(d.url) },
-  }));
+  }).then(() => d.tag === "kowalski-test"
+    // Test-Knopf „Alles prüfen“: der offenen App melden, dass die Mitteilung wirklich angekommen ist
+    ? self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => cs.forEach((c) => c.postMessage({ pushTest: true })))
+    : null));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
