@@ -102,6 +102,25 @@ input[type=text]:focus{outline:none;border-color:rgba(139,123,255,.7);box-shadow
 .composer input{flex:1}
 .composer.inline{margin:14px 0}
 .composer.inline button{width:50px;padding:0;font-size:24px;font-weight:400}
+.dict-mic{flex:none;width:50px;padding:0;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid var(--stroke2);color:var(--tx)}
+/* Diktier-Leiste wie bei Claude: ✕ · Live-Welle + Zeit · ✓ */
+.dict-bar{display:flex;align-items:center;gap:10px;min-height:56px;padding:6px;border-radius:30px;background:rgba(255,255,255,.07);
+  border:1px solid rgba(139,123,255,.5);box-shadow:0 0 0 4px rgba(139,123,255,.08);animation:pop .25s var(--spring) both}
+#v-call .dict-bar{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 92px)}
+.dict-btn{flex:none;width:44px;height:44px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:18px;
+  background:rgba(255,255,255,.09);border:1px solid var(--stroke);color:var(--tx)}
+.dict-btn.ok{background:var(--grad);border:0;color:#fff;font-weight:700}
+.dict-btn:disabled{opacity:.5}
+.dict-mid{flex:1;min-width:0;display:flex;align-items:center;gap:8px}
+.dict-wave{flex:1;height:34px;display:flex;align-items:center;justify-content:flex-end;gap:3px;overflow:hidden}
+.dict-wave i{flex:none;width:3px;border-radius:3px;height:calc(4px + var(--h,.06) * 30px);background:linear-gradient(180deg,#a99cff,#38d5ff);
+  opacity:calc(.35 + var(--h,.06));transition:height .08s linear}
+.dict-time{flex:none;font:600 13px/1 var(--mono);color:var(--mut);min-width:34px;text-align:right}
+.dict-state{flex:none;font-size:13px;color:var(--mut)}
+.dict-bar.busy .dict-wave{opacity:.35}
+.dict-bar.busy .dict-state::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;
+  border:2px solid var(--acc2);border-right-color:transparent;animation:spin .8s linear infinite;vertical-align:-1px}
+.dict-live{margin:8px 4px;font-size:16px;line-height:1.45;color:var(--tx);opacity:.85;white-space:pre-wrap}
 
 /* Listen */
 .list{display:flex;flex-direction:column}
