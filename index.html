@@ -50,8 +50,16 @@
     <div id="log" class="log"></div>
     <form id="form" class="composer">
       <input id="text" type="text" autocomplete="off" enterkeyhint="send" placeholder="Frag Kowalski etwas …" maxlength="1500">
+      <button id="dict" class="dict-mic" type="button" aria-label="Diktieren: sprechen statt tippen">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button id="send" class="primary" type="submit">Senden</button>
     </form>
+    <div id="dict-live" class="dict-live hidden" aria-live="polite"></div>
+    <div id="dict-bar" class="dict-bar hidden" role="group" aria-label="Diktieren">
+      <button type="button" id="dict-x" class="dict-btn" aria-label="Diktat verwerfen">✕</button>
+      <div class="dict-mid"><div id="dict-wave" class="dict-wave"></div><span id="dict-state" class="dict-state"></span><span id="dict-time" class="dict-time">0:00</span></div>
+      <button type="button" id="dict-ok" class="dict-btn ok" aria-label="Fertig – Text einfügen">✓</button>
+    </div>
   </section>
 
   <!-- HEUTE: Stundenplan, Änderungen, Termine, Erinnerungen -->
