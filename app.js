@@ -684,6 +684,96 @@ $("form").onsubmit = async (e) => {
   } catch (err) { addMsg("err", err.message); }
   finally { $("send").disabled = false; setState(""); speakingOutsideCall = false; }
 };
+/* ---------- Diktieren wie bei Claude: sprechen statt tippen, Kowalski antwortet NICHT ----------
+   Mikro antippen → Leiste mit Live-Welle + Zeit → ✓ → dein PC schreibt die Aufnahme ab → Text steht im Feld. ✕ = verwerfen. */
+const dict = { on: false, stream: null, src: null, proc: null, an: null, chunks: [], t0: 0, raf: 0, tick: 0, levels: [], sr: null, live: "" };
+const DICT_BARS = 36;
+function dictBar(state) {
+  $("dict-bar").classList.toggle("hidden", state === "idle");
+  $("form").classList.toggle("hidden", state !== "idle");
+  $("dict-bar").classList.toggle("busy", state === "busy");
+  $("dict-ok").disabled = state === "busy";
+  $("dict-state").textContent = state === "busy" ? "Schreibe auf …" : "";
+  if (state === "idle") { $("dict-live").textContent = ""; $("dict-live").classList.add("hidden"); }
+}
+function dictWave() {
+  const wave = $("dict-wave");
+  if (wave.children.length !== DICT_BARS) { wave.textContent = ""; for (let i = 0; i < DICT_BARS; i++) wave.append(document.createElement("i")); }
+  const buf = new Float32Array(dict.an.fftSize);
+  const step = () => {
+    if (!dict.on) return;
+    dict.an.getFloatTimeDomainData(buf);
+    let s = 0; for (const v of buf) s += v * v;
+    if (++dict.tick % 3 === 0) { dict.levels.push(Math.min(1, Math.sqrt(s / buf.length) * 9)); if (dict.levels.length > DICT_BARS) dict.levels.shift(); }
+    const L = dict.levels, off = DICT_BARS - L.length;
+    [...wave.children].forEach((b, i) => b.style.setProperty("--h", (i < off ? 0.06 : Math.max(0.06, L[i - off])).toFixed(2)));
+    const sec = Math.floor((Date.now() - dict.t0) / 1000);
+    $("dict-time").textContent = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+    dict.raf = requestAnimationFrame(step);
+  };
+  dict.raf = requestAnimationFrame(step);
+}
+function dictLive() {        // Vorschau beim Sprechen, falls das Gerät es kann (in Home-Bildschirm-Apps oft nicht – dann nur Welle)
+  const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SRc || localStorage.getItem("k_no_sr")) return;
+  try {
+    const r = new SRc(); r.lang = "de-DE"; r.continuous = true; r.interimResults = true;
+    r.onresult = (e) => { dict.live = Array.from(e.results).map((x) => x[0].transcript).join(" ").trim();
+      $("dict-live").textContent = dict.live; $("dict-live").classList.toggle("hidden", !dict.live); };
+    r.onerror = () => {};
+    r.start(); dict.sr = r;
+  } catch (_) { dict.sr = null; }
+}
+async function dictStart() {
+  if (inCall) return toast("Erst auflegen, dann diktieren.");
+  if (!base) return toast("Erst einrichten (Link aus der Mail).");
+  prepareAudio();                                   // muss direkt im Tipp passieren (iPhone)
+  if (!canRecord() || !actx) return toast("Mikrofon geht hier nicht. Nutze das 🎤 deiner Tastatur.", 5000);
+  try {
+    setAudioSession("play-and-record");
+    dict.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (actx.state === "suspended") await actx.resume();
+  } catch (e) {
+    dictCleanup();
+    return toast("Mikrofon nicht erlaubt: iPhone-Einstellungen → Safari → Mikrofon → Erlauben. Bis dahin: 🎤 der Tastatur.", 8000);
+  }
+  Object.assign(dict, { on: true, chunks: [], t0: Date.now(), levels: [], tick: 0, live: "" });
+  dict.src = actx.createMediaStreamSource(dict.stream);
+  dict.an = actx.createAnalyser(); dict.an.fftSize = 1024;
+  dict.proc = actx.createScriptProcessor(4096, 1, 1);
+  dict.proc.onaudioprocess = (e) => { if (dict.on) dict.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  dict.src.connect(dict.an); dict.src.connect(dict.proc); dict.proc.connect(actx.destination);
+  dictBar("rec"); dictWave(); dictLive();
+}
+function dictCleanup() {
+  dict.on = false; cancelAnimationFrame(dict.raf);
+  try { dict.sr && dict.sr.stop(); } catch (_) { }
+  try { dict.src && dict.src.disconnect(); dict.proc && dict.proc.disconnect(); } catch (_) { }
+  if (dict.stream) dict.stream.getTracks().forEach((t) => t.stop());
+  setAudioSession("playback");
+  Object.assign(dict, { stream: null, src: null, proc: null, an: null, sr: null });
+}
+async function dictStop() {
+  if (!dict.on) return;
+  const chunks = dict.chunks, ms = Date.now() - dict.t0, live = dict.live;
+  dictCleanup(); dict.chunks = [];
+  if (ms < 500 || !chunks.length) { dictBar("idle"); return toast("Zu kurz – sprich, dann ✓."); }
+  dictBar("busy");
+  try {
+    const r = await askFull("__t__", 45000, encodeWav(chunks, actx.sampleRate, 16000));
+    let d = {}; try { d = JSON.parse(r.text); } catch (_) { }
+    if (d.error) throw new Error(d.error);
+    const t = (d.text || "").trim() || live;
+    if (t) { const inp = $("text"); inp.value = (inp.value.trim() ? inp.value.trim() + " " : "") + t; inp.focus(); }
+    else toast("Ich habe nichts verstanden. Bitte nochmal und etwas lauter.");
+  } catch (e) {
+    if (live) { const inp = $("text"); inp.value = (inp.value.trim() ? inp.value.trim() + " " : "") + live; }
+    else toast("Diktat: " + e.message, 6000);
+  } finally { dictBar("idle"); }
+}
+$("dict").onclick = () => (dict.on ? dictStop() : dictStart());
+$("dict-ok").onclick = () => dictStop();
+$("dict-x").onclick = () => { dictCleanup(); dictBar("idle"); };
 $("push").onclick = enablePush;
 $("ping").onclick = async () => { toast((await ping()) ? "✓ Dein PC ist erreichbar." : "✗ Dein PC antwortet nicht. Ist er an und läuft Kowalski?"); };
 $("test-voice").onclick = async () => {   // ganze Kette: PC macht die Sprachdatei, iPhone spielt sie ab
