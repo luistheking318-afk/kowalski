@@ -1,5 +1,5 @@
 // Service-Worker der Kowalski-Web-App: App-Hülle offline, ntfy nie zwischenspeichern, „Kowalski ruft an“ anzeigen.
-const CACHE = "kowalski-webapp-v11";
+const CACHE = "kowalski-webapp-v12";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "apple-touch-icon.png", "logo.svg"];
 
