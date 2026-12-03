@@ -1,14 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <radialGradient id="b" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#221a54"/><stop offset="1" stop-color="#05060e"/></radialGradient>
-    <linearGradient id="k" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b7bff"/><stop offset="1" stop-color="#38d5ff"/></linearGradient>
+    <radialGradient id="b" cx="50%" cy="34%" r="80%"><stop offset="0" stop-color="#1E1F24"/><stop offset="1" stop-color="#090A0C"/></radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ECD6A6"/><stop offset="1" stop-color="#967848"/></linearGradient>
   </defs>
   <rect width="64" height="64" rx="14" fill="url(#b)"/>
-  <circle cx="32" cy="32" r="27" fill="none" stroke="#c8c8ff" stroke-opacity=".4" stroke-width=".8" stroke-dasharray="2.2 2.2"/>
-  <ellipse cx="32" cy="32" rx="25" ry="10.5" fill="none" stroke="#8b7bff" stroke-width="2" transform="rotate(32 32 32)"/>
-  <ellipse cx="32" cy="32" rx="25" ry="10.5" fill="none" stroke="#38d5ff" stroke-width="2" transform="rotate(-28 32 32)"/>
-  <circle cx="32" cy="32" r="12.5" fill="url(#k)"/>
-  <ellipse cx="28" cy="27.5" rx="4" ry="2.4" fill="#fff" fill-opacity=".45"/>
-  <circle cx="52.5" cy="18" r="2.4" fill="#38d5ff" stroke="#fff" stroke-width="1"/>
-  <circle cx="11.5" cy="17" r="2.1" fill="#ff7ac6" stroke="#fff" stroke-width="1"/>
+  <rect x=".75" y=".75" width="62.5" height="62.5" rx="13.5" fill="none" stroke="#806B49" stroke-opacity=".5" stroke-width=".8"/>
+  <circle cx="32" cy="32" r="25.5" fill="none" stroke="#C6A66A" stroke-opacity=".6" stroke-width=".8"/>
+  <ellipse cx="32" cy="32" rx="27" ry="9.5" fill="none" stroke="#DFC58F" stroke-width="1.4" transform="rotate(-24 32 32)"/>
+  <ellipse cx="32" cy="32" rx="27" ry="9.5" fill="none" stroke="#C6A66A" stroke-opacity=".8" stroke-width="1.4" transform="rotate(30 32 32)"/>
+  <circle cx="32" cy="32" r="10" fill="url(#g)" stroke="#F5E6C3" stroke-opacity=".6" stroke-width=".6"/>
+  <ellipse cx="29" cy="28" rx="4" ry="1.8" fill="#fff" fill-opacity=".3"/>
+  <circle cx="55" cy="21" r="2" fill="#DFC58F"/>
+  <circle cx="8.5" cy="18.5" r="1.6" fill="#F2F0EA"/>
 </svg>
